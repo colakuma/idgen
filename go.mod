@@ -1,4 +1,4 @@
-module github.com/colakuma/id-generator
+module github.com/colakuma/idgen
 
 go 1.24.5
 

@@ -1,10 +1,10 @@
-package idgenerator
+package idgen
 
 import (
 	"context"
 	"fmt"
 
-	"github.com/colakuma/id-generator/cipher"
+	"github.com/colakuma/idgen/cipher"
 	"github.com/redis/go-redis/v9"
 )
 
