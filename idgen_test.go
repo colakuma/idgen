@@ -2,6 +2,7 @@ package idgen
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -43,13 +44,14 @@ func TestGenerator(t *testing.T) {
 
 	// 1. Test Encrypted Type
 	t.Run("EncryptedType", func(t *testing.T) {
-		id1, err := gen.NextID(ctx, encryptedType, 1)
+		// NextID(ctx, serverID, typeName)
+		id1, err := gen.NextID(ctx, 1, encryptedType)
 		if err != nil {
 			t.Fatalf("NextID failed: %v", err)
 		}
 		t.Logf("Encrypted ID 1: %d", id1)
 
-		id2, err := gen.NextID(ctx, encryptedType, 1)
+		id2, err := gen.NextID(ctx, 1, encryptedType)
 		if err != nil {
 			t.Fatalf("NextID failed: %v", err)
 		}
@@ -69,7 +71,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("PlainType", func(t *testing.T) {
 		// ServerID = 1, VisualMult = 1000000
 		// First seq should be 1. Expected: 1000001
-		id1, err := gen.NextID(ctx, plainType, 1)
+		id1, err := gen.NextID(ctx, 1, plainType)
 		if err != nil {
 			t.Fatalf("NextID failed: %v", err)
 		}
@@ -80,7 +82,7 @@ func TestGenerator(t *testing.T) {
 		t.Logf("Plain ID 1: %d", id1)
 
 		// Second seq should be 2. Expected: 1000002
-		id2, err := gen.NextID(ctx, plainType, 1)
+		id2, err := gen.NextID(ctx, 1, plainType)
 		if err != nil {
 			t.Fatalf("NextID failed: %v", err)
 		}
@@ -93,9 +95,128 @@ func TestGenerator(t *testing.T) {
 
 	// 3. Test Invalid Type
 	t.Run("InvalidType", func(t *testing.T) {
-		_, err = gen.NextID(ctx, "unknown_type", 1)
+		_, err = gen.NextID(ctx, 1, "unknown_type")
 		if err == nil {
 			t.Error("expected error for invalid type, got nil")
 		}
 	})
+}
+
+func TestGeneratorWithPrefix(t *testing.T) {
+	// Start miniredis
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("failed to start miniredis: %v", err)
+	}
+	defer mr.Close()
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr: mr.Addr(),
+	})
+
+	prefix := "myprefix"
+	typeName := "order"
+
+	gen, err := New(rdb,
+		WithBits(20),
+		WithVisualMult(1000),
+		WithSeed(123),
+		WithPlainTypes(typeName),
+		WithPrefix(prefix),
+	)
+	if err != nil {
+		t.Fatalf("failed to create generator: %v", err)
+	}
+
+	ctx := context.Background()
+
+	// Generate ID
+	// NextID(ctx, serverID, typeName)
+	_, err = gen.NextID(ctx, 1, typeName)
+	if err != nil {
+		t.Fatalf("NextID failed: %v", err)
+	}
+
+	// Verify key in Redis
+	// Key format: "[prefix:]id_seq:{serverID}:{typeName}"
+	expectedKey := fmt.Sprintf("%s:id_seq:%d:%s", prefix, 1, typeName)
+	if !mr.Exists(expectedKey) {
+		t.Errorf("Expected key %s to exist, but it does not", expectedKey)
+	}
+	
+	// Verify value
+	val, _ := mr.Get(expectedKey)
+	if val != "1" {
+		t.Errorf("Expected value 1, got %s", val)
+	}
+}
+
+func TestIndependentSequencePerServer(t *testing.T) {
+	// Start miniredis
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("failed to start miniredis: %v", err)
+	}
+	defer mr.Close()
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr: mr.Addr(),
+	})
+
+	typeName := "msg"
+	gen, err := New(rdb,
+		WithBits(20),
+		WithVisualMult(1000),
+		WithSeed(123),
+		WithPlainTypes(typeName),
+	)
+	if err != nil {
+		t.Fatalf("failed to create generator: %v", err)
+	}
+
+	ctx := context.Background()
+
+	// Server 1, Call 1 -> Seq 1
+	// NextID(ctx, serverID, typeName)
+	id1_s1, err := gen.NextID(ctx, 1, typeName)
+	if err != nil {
+		t.Fatalf("NextID failed: %v", err)
+	}
+	// Plain encoding: serverID * VisualMult + seq
+	// 1 * 1000 + 1 = 1001
+	if id1_s1 != 1001 {
+		t.Errorf("Expected 1001, got %d", id1_s1)
+	}
+
+	// Server 1, Call 2 -> Seq 2
+	id2_s1, err := gen.NextID(ctx, 1, typeName)
+	if err != nil {
+		t.Fatalf("NextID failed: %v", err)
+	}
+	// 1 * 1000 + 2 = 1002
+	if id2_s1 != 1002 {
+		t.Errorf("Expected 1002, got %d", id2_s1)
+	}
+
+	// Server 2, Call 1 -> Seq 1 (Should be independent of Server 1)
+	id1_s2, err := gen.NextID(ctx, 2, typeName)
+	if err != nil {
+		t.Fatalf("NextID failed: %v", err)
+	}
+	// 2 * 1000 + 1 = 2001
+	if id1_s2 != 2001 {
+		t.Errorf("Expected 2001 for server 2 (independent seq), got %d", id1_s2)
+	}
+
+	// Check Redis keys directly to be sure
+	// Key format: "id_seq:{serverID}:{typeName}"
+	keyS1 := fmt.Sprintf("id_seq:%d:%s", 1, typeName)
+	keyS2 := fmt.Sprintf("id_seq:%d:%s", 2, typeName)
+
+	if val, _ := mr.Get(keyS1); val != "2" {
+		t.Errorf("Expected seq for server 1 to be 2, got %s", val)
+	}
+	if val, _ := mr.Get(keyS2); val != "1" {
+		t.Errorf("Expected seq for server 2 to be 1, got %s", val)
+	}
 }
