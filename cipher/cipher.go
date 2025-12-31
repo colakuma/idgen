@@ -25,11 +25,19 @@ func WithRounds(r int) Option {
 	}
 }
 
+// WithVisualMult 设置视觉拼接乘数
+// 如果不设置，默认会自动计算为大于 (1<<bits) 的最小 10 的幂
+func WithVisualMult(mult int64) Option {
+	return func(c *Cipher) {
+		c.visualMult = mult
+	}
+}
+
 // New 创建一个新的混淆器
 // bits: 决定了单服支持的最大用户量 (例如 20 bit ≈ 104万, 22 bit ≈ 419万, 24 bit ≈ 1677万)
-// visualMult: 决定了 ServerID 和 UserID 拼接的十进制位置 (例如 10000000 代表 ID 格式为 100xxxxxxx)
 // seed: 随机种子，不同的种子会产生不同的混淆结果，一旦定下来不要更改
-func New(bits uint, visualMult int64, seed int64, opts ...Option) (*Cipher, error) {
+// 默认情况下，visualMult 会根据 bits 自动计算。可以通过 WithVisualMult 覆盖。
+func New(bits uint, seed int64, opts ...Option) (*Cipher, error) {
 	if bits%2 != 0 {
 		return nil, errors.New("bits must be an even number")
 	}
@@ -37,18 +45,31 @@ func New(bits uint, visualMult int64, seed int64, opts ...Option) (*Cipher, erro
 	// 利用种子生成固定的参数 a 和 b
 	r := rand.New(rand.NewSource(seed))
 
+	// 自动计算默认的 visualMult
+	// 找到大于 2^bits 的最小的 10 的幂
+	maxVal := int64(1 << bits)
+	defaultMult := int64(1)
+	for defaultMult <= maxVal {
+		defaultMult *= 10
+	}
+
 	c := &Cipher{
 		rounds:     4, // 默认推荐 4 轮
 		bits:       bits,
 		halfBits:   bits / 2,
 		halfMask:   (1 << (bits / 2)) - 1,
-		visualMult: visualMult,
+		visualMult: defaultMult,
 		a:          uint64(r.Int63n(1000000000) + 1), // 随机参数 a
 		b:          uint64(r.Int63n(1000000000) + 1), // 随机参数 b
 	}
 
 	for _, opt := range opts {
 		opt(c)
+	}
+
+	// 安全检查：visualMult 必须大于 maxVal，否则 (ServerID, InternalID) 组合会冲突
+	if c.visualMult <= maxVal {
+		return nil, errors.New("visualMult must be greater than 2^bits to avoid ID collision")
 	}
 
 	return c, nil

@@ -80,7 +80,12 @@ func New(rdb redis.UniversalClient, opts ...Option) (*Generator, error) {
 	}
 
 	// Initialize cipher with shared configuration
-	c, err := cipher.New(cfg.bits, cfg.visualMult, cfg.seed)
+	cipherOpts := []cipher.Option{}
+	if cfg.visualMult > 0 {
+		cipherOpts = append(cipherOpts, cipher.WithVisualMult(cfg.visualMult))
+	}
+
+	c, err := cipher.New(cfg.bits, cfg.seed, cipherOpts...)
 	if err != nil {
 		return nil, err
 	}

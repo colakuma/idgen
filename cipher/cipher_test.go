@@ -10,24 +10,42 @@ func TestNew(t *testing.T) {
 	tests := []struct {
 		name       string
 		bits       uint
-		visualMult int64
+		visualMult int64 // 0 means use default
 		seed       int64
 		wantErr    bool
+		checkMult  int64 // 0 means don't check exact value
 	}{
-		{"Valid 20 bits", 20, 1000000, 12345, false},
-		{"Valid 24 bits", 24, 10000000, 12345, false},
-		{"Invalid odd bits", 21, 1000000, 12345, true},
+		// 2^20 = 1,048,576. Default mult should be 10,000,000 (10^7)
+		{"Valid 20 bits (Default Mult)", 20, 0, 12345, false, 10000000},
+		// 2^24 = 16,777,216. Default mult should be 100,000,000 (10^8)
+		{"Valid 24 bits (Default Mult)", 24, 0, 12345, false, 100000000},
+		// Manual mult
+		{"Valid 20 bits (Manual Mult)", 20, 100000000, 12345, false, 100000000},
+		// Invalid bits
+		{"Invalid odd bits", 21, 0, 12345, true, 0},
+		// Invalid manual mult (too small)
+		{"Invalid manual mult", 20, 1000000, 12345, true, 0},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := New(tt.bits, tt.visualMult, tt.seed)
+			opts := []Option{}
+			if tt.visualMult > 0 {
+				opts = append(opts, WithVisualMult(tt.visualMult))
+			}
+
+			c, err := New(tt.bits, tt.seed, opts...)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("New() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if !tt.wantErr && c == nil {
 				t.Error("New() returned nil cipher for valid input")
+			}
+			if !tt.wantErr && tt.checkMult > 0 {
+				if c.visualMult != tt.checkMult {
+					t.Errorf("Expected visualMult %d, got %d", tt.checkMult, c.visualMult)
+				}
 			}
 		})
 	}
@@ -36,10 +54,10 @@ func TestNew(t *testing.T) {
 func TestEncodeDecode_Basic(t *testing.T) {
 	// Configuration
 	bits := uint(20) // 2^20 approx 1 million
-	visualMult := int64(1000000)
+	visualMult := int64(10000000)
 	seed := int64(999)
 
-	c, err := New(bits, visualMult, seed)
+	c, err := New(bits, seed, WithVisualMult(visualMult))
 	if err != nil {
 		t.Fatalf("Failed to create cipher: %v", err)
 	}
@@ -69,7 +87,8 @@ func TestEncodeDecode_Basic(t *testing.T) {
 func TestEncode_Boundary(t *testing.T) {
 	bits := uint(10) // Small range: 0 to 1023
 	maxVal := int64(1 << bits)
-	c, _ := New(bits, 10000, 1)
+	// 2^10 = 1024. Manual mult 10000 is safe.
+	c, _ := New(bits, 1, WithVisualMult(10000))
 
 	tests := []struct {
 		name       string
@@ -98,7 +117,7 @@ func TestRoundTrip_Fuzzy(t *testing.T) {
 	visualMult := int64(100000000)
 	seed := time.Now().UnixNano()
 	
-	c, err := New(bits, visualMult, seed, WithRounds(4))
+	c, err := New(bits, seed, WithVisualMult(visualMult), WithRounds(4))
 	if err != nil {
 		t.Fatalf("Setup failed: %v", err)
 	}
@@ -127,8 +146,8 @@ func TestRoundTrip_Fuzzy(t *testing.T) {
 func TestEncode_VisualCheck(t *testing.T) {
 	// This test is just to manually verify the visual structure (e.g. ServerID at the top)
 	bits := uint(20)
-	visualMult := int64(1000000) // PublicID format: SSSxxxxxx
-	c, _ := New(bits, visualMult, 1)
+	visualMult := int64(10000000) // PublicID format: SSSxxxxxxx
+	c, _ := New(bits, 1, WithVisualMult(visualMult))
 
 	serverID := int64(555)
 	internalID := int64(1)
@@ -136,7 +155,7 @@ func TestEncode_VisualCheck(t *testing.T) {
 	publicID, _ := c.Encode(serverID, internalID)
 
 	// Check that publicID starts with 555
-	if publicID < 555000000 || publicID >= 556000000 {
+	if publicID < 5550000000 || publicID >= 5560000000 {
 		t.Errorf("PublicID %d does not appear to have ServerID %d with multiplier %d", publicID, serverID, visualMult)
 	}
 }
@@ -144,11 +163,11 @@ func TestEncode_VisualCheck(t *testing.T) {
 func TestFeistel_Deterministic(t *testing.T) {
 	// Ensure that for the same seed, the encryption is deterministic
 	bits := uint(20)
-	visualMult := int64(1000000)
+	visualMult := int64(10000000)
 	seed := int64(8888)
 
-	c1, _ := New(bits, visualMult, seed)
-	c2, _ := New(bits, visualMult, seed)
+	c1, _ := New(bits, seed, WithVisualMult(visualMult))
+	c2, _ := New(bits, seed, WithVisualMult(visualMult))
 
 	id := int64(12345)
 	

@@ -45,7 +45,6 @@ func main() {
 	gen, _ := idgen.New(rdb,
 		idgen.WithPrefix("my_app"),       // 设置 Redis Key 前缀
 		idgen.WithBits(20),               // 序列占用 20 位 (约 100 万)
-		idgen.WithVisualMult(1000000),    // ServerID 左移 100 万
 		idgen.WithSeed(123456),           // 混淆种子
 		idgen.WithEncryptedTypes("user"), // "user" 类型启用混淆
 		idgen.WithPlainTypes("order"),   // "order" 类型保持原始顺序
@@ -75,7 +74,6 @@ func main() {
 
 *   `WithPrefix(string)`: 设置所有 Redis Key 的前缀。
 *   `WithBits(uint)`: 设置内部序列的位宽（必须为偶数）。
-*   `WithVisualMult(int64)`: 设置 ServerID 的偏移倍数。
 *   `WithSeed(int64)`: 设置 Feistel 算法的随机种子。
 *   `WithEncryptedTypes(...string)`: 注册需要加密混淆的业务类型。
 *   `WithPlainTypes(...string)`: 注册保持原始自增顺序的业务类型。

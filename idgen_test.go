@@ -23,7 +23,7 @@ func TestGenerator(t *testing.T) {
 
 	// Options
 	bits := uint(20)
-	visualMult := int64(1000000)
+	visualMult := int64(10000000)
 	seed := int64(999)
 	
 	encryptedType := "user"
@@ -118,8 +118,8 @@ func TestGeneratorWithPrefix(t *testing.T) {
 	typeName := "order"
 
 	gen, err := New(rdb,
-		WithBits(20),
-		WithVisualMult(1000),
+		WithBits(10),
+		WithVisualMult(10000),
 		WithSeed(123),
 		WithPlainTypes(typeName),
 		WithPrefix(prefix),
@@ -165,7 +165,7 @@ func TestIndependentSequencePerServer(t *testing.T) {
 
 	typeName := "msg"
 	gen, err := New(rdb,
-		WithBits(20),
+		WithBits(8),
 		WithVisualMult(1000),
 		WithSeed(123),
 		WithPlainTypes(typeName),
